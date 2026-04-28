@@ -1,0 +1,574 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { 
+  BookOpen, BrainCircuit, CheckCircle2, XCircle, ArrowRight, Home, Award,
+  Loader2, RefreshCw, Languages, ArrowLeft, BookText,
+  Heart, Globe, Users, MessageSquare, Home as HomeIcon, 
+  Activity, TrendingUp, Brain, Shield, Stethoscope, 
+  ClipboardList, Target, Lightbulb, Archive, Download, FileText,
+  Flame, Zap, Trash2, Search
+} from 'lucide-react';
+
+// --- CẤU HÌNH FIREBASE ---
+import { initializeApp } from "firebase/app";
+import { getAuth, signInWithCustomToken, signInAnonymously, onAuthStateChanged } from "firebase/auth";
+import { getFirestore, collection, addDoc, query, onSnapshot, serverTimestamp, deleteDoc, doc } from "firebase/firestore";
+
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'kaigo-master-default';
+
+// API Key cho Gemini
+const apiKey = ""; 
+
+// --- CẤU HÌNH CẤP ĐỘ KHÓ ---
+const DIFFICULTY_LEVELS = {
+  easy: { 
+    id: 'easy', label: "Dễ", icon: <CheckCircle2 className="w-4 h-4"/>, 
+    activeClass: "bg-emerald-100 text-emerald-800 shadow-sm", badgeClass: "bg-emerald-100 text-emerald-700 border-emerald-200", 
+    prompt: "Mức độ DỄ: Tập trung vào kiểm tra khái niệm cơ bản, từ vựng cốt lõi. Câu hỏi trực diện, ngắn gọn." 
+  },
+  medium: { 
+    id: 'medium', label: "Chuẩn thi", icon: <Target className="w-4 h-4"/>, 
+    activeClass: "bg-blue-100 text-blue-800 shadow-sm", badgeClass: "bg-blue-100 text-blue-700 border-blue-200", 
+    prompt: "Mức độ CHUẨN ĐỀ THI: Sát với mức độ đề thi quốc gia thực tế. Tình huống thực tế phổ biến." 
+  },
+  hard: { 
+    id: 'hard', label: "Khó", icon: <Flame className="w-4 h-4"/>, 
+    activeClass: "bg-orange-100 text-orange-800 shadow-sm", badgeClass: "bg-orange-100 text-orange-700 border-orange-200", 
+    prompt: "Mức độ KHÓ: Đòi hỏi suy luận logic cao. Nhiều chi tiết gây nhiễu, yêu cầu chọn đáp án tối ưu nhất." 
+  },
+  extreme: { 
+    id: 'extreme', label: "Hách não", icon: <Zap className="w-4 h-4"/>, 
+    activeClass: "bg-rose-100 text-rose-800 shadow-sm font-bold", badgeClass: "bg-rose-100 text-rose-700 border-rose-200", 
+    prompt: "Mức độ SIÊU KHÓ: Câu hỏi cực kỳ đánh đố, chứa bẫy tinh vi về luật hoặc y khoa chuyên sâu." 
+  }
+};
+
+// 13 Chủ đề chuẩn kỳ thi Kaigo Fukushishi
+const TOPICS = [
+  { id: "1", title_jp: "人間の尊厳と自立", title_vi: "Nhân phẩm và Sự tự lập", icon: <Award className="w-6 h-6 text-indigo-500 mb-2" />, subUnits: [{ id: "3", title_jp: "人間の尊厳と人権", title_vi: "Nhân phẩm và nhân quyền" }, { id: "4", title_jp: "権利擁護", title_vi: "Bảo vệ quyền lợi" }, { id: "5", title_jp: "虐待", title_vi: "Bạo hành" }] },
+  { id: "2", title_jp: "介護の基本", title_vi: "Cơ bản về chăm sóc", icon: <Heart className="w-6 h-6 text-rose-500 mb-2" />, subUnits: [{ id: "42", title_jp: "社会福祉士及び介護福祉士法", title_vi: "Luật nhân viên chăm sóc" }, { id: "43", title_jp: "介護の基本的視点", title_vi: "Quan điểm cơ bản về chăm sóc" }, { id: "44", title_jp: "国際生活機能分類(ICF)", title_vi: "Phân loại ICF" }] },
+  { id: "3", title_jp: "社会の理解", title_vi: "Hiểu biết về xã hội", icon: <Globe className="w-6 h-6 text-blue-500 mb-2" />, subUnits: [{ id: "6", title_jp: "社会保障制度", title_vi: "Hệ thống an sinh xã hội" }, { id: "10", title_jp: "介護保険制度", title_vi: "Chế độ bảo hiểm Kaigo" }, { id: "13", title_jp: "高齢者福祉", title_vi: "Phúc lợi người cao tuổi" }] },
+  { id: "4", title_jp: "人間関係とコミュニケーション", title_vi: "Quan hệ con người & Giao tiếp", icon: <Users className="w-6 h-6 text-teal-500 mb-2" />, subUnits: [{ id: "19", title_jp: "欲求・動機", title_vi: "Nhu cầu - Động lực" }, { id: "59", title_jp: "コミュニケーション", title_vi: "Giao tiếp cơ bản" }] },
+  { id: "5", title_jp: "コミュニケーション技術", title_vi: "Kỹ năng giao tiếp", icon: <MessageSquare className="w-6 h-6 text-cyan-500 mb-2" />, subUnits: [{ id: "53", title_jp: "視覚・聴覚障害者の介護", title_vi: "Giao tiếp khiếm thính/thị" }] },
+  { id: "6", title_jp: "生活支援技術", title_vi: "Kỹ năng hỗ trợ sinh hoạt", icon: <HomeIcon className="w-6 h-6 text-orange-500 mb-2" />, subUnits: [{ id: "45", title_jp: "食事の介護", title_vi: "Chăm sóc ăn uống" }, { id: "48", title_jp: "排泄の介護", title_vi: "Chăm sóc bài tiết" }, { id: "50", title_jp: "移動の介護", title_vi: "Chăm sóc di chuyển" }] },
+  { id: "7", title_jp: "こころとからだのしくみ", title_vi: "Cơ chế tâm và sinh lý", icon: <Activity className="w-6 h-6 text-red-500 mb-2" />, subUnits: [{ id: "16", title_jp: "人格の発達", title_vi: "Phát triển nhân cách" }, { id: "20", title_jp: "人体の構造", title_vi: "Cấu trúc cơ thể" }] },
+  { id: "8", title_jp: "発達と老化の理解", title_vi: "Hiểu biết về phát triển & lão hóa", icon: <TrendingUp className="w-6 h-6 text-amber-500 mb-2" />, subUnits: [{ id: "22", title_jp: "老化による変化", title_vi: "Thay đổi do lão hóa" }] },
+  { id: "9", title_jp: "認知症の理解", title_vi: "Hiểu biết về sa sút trí tuệ", icon: <Brain className="w-6 h-6 text-fuchsia-500 mb-2" />, subUnits: [{ id: "24", title_jp: "認知症の症状", title_vi: "Triệu chứng sa sút trí tuệ" }] },
+  { id: "10", title_jp: "障害の理解", title_vi: "Hiểu biết về khuyết tật", icon: <Shield className="w-6 h-6 text-emerald-500 mb-2" />, subUnits: [{ id: "23", title_jp: "脳血管疾患", title_vi: "Bệnh mạch máu não" }, { id: "35", title_jp: "精神疾患", title_vi: "Bệnh tâm thần" }] },
+  { id: "11", title_jp: "医療的ケア", title_vi: "Chăm sóc y tế", icon: <Stethoscope className="w-6 h-6 text-pink-500 mb-2" />, subUnits: [{ id: "39", title_jp: "喀痰吸引", title_vi: "Hút đờm" }, { id: "40", title_jp: "経管栄養", title_vi: "Dinh dưỡng ống thông" }] },
+  { id: "12", title_jp: "介護過程", title_vi: "Quy trình chăm sóc", icon: <ClipboardList className="w-6 h-6 text-violet-500 mb-2" />, subUnits: [{ id: "61", title_jp: "介護過程の展開", title_vi: "Triển khai quy trình chăm sóc" }] },
+  { id: "13", title_jp: "総合問題", title_vi: "Vấn đề tổng hợp", icon: <Target className="w-6 h-6 text-slate-600 mb-2" />, subUnits: [] },
+];
+
+// Hàm bổ trợ
+const fetchWithRetry = async (url, options, retries = 5) => {
+  const delays = [1000, 2000, 4000, 8000, 16000];
+  for (let i = 0; i < retries; i++) {
+    try {
+      const res = await fetch(url, options);
+      if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      if (i === retries - 1) throw err;
+      await new Promise(resolve => setTimeout(resolve, delays[i]));
+    }
+  }
+};
+
+const formatHtmlToText = (htmlString) => {
+  if (!htmlString) return "";
+  let processed = htmlString.replace(/<rt>(.*?)<\/rt>/g, '($1)');
+  const tmp = document.createElement("DIV");
+  tmp.innerHTML = processed;
+  return tmp.textContent || tmp.innerText || "";
+};
+
+export default function App() {
+  // Trạng thái cơ bản
+  const [user, setUser] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [studyMode, setStudyMode] = useState(null);
+  const [currentTopic, setCurrentTopic] = useState(null);
+  const [currentSubUnit, setCurrentSubUnit] = useState(null);
+  const [difficulty, setDifficulty] = useState('medium');
+  
+  // Trạng thái AI
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [showFurigana, setShowFurigana] = useState(true);
+  const [questionData, setQuestionData] = useState(null);
+  const [selectedAnswer, setSelectedAnswer] = useState(null);
+  const [isAnswered, setIsAnswered] = useState(false);
+  const [theoryData, setTheoryData] = useState(null);
+  const [stats, setStats] = useState({ total: 0, correct: 0 });
+
+  // Trạng thái Kho lưu trữ
+  const [archiveAnswers, setArchiveAnswers] = useState({});
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // --- FIREBASE AUTH & SYNC ---
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) { console.error("Auth error:", err); }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const historyRef = collection(db, 'artifacts', appId, 'users', user.uid, 'study_history');
+    const q = query(historyRef);
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      data.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+      setHistory(data);
+    }, (err) => console.error("Firestore error:", err));
+    return () => unsubscribe();
+  }, [user]);
+
+  const saveToHistory = async (type, topicObj, data, subUnitObj = null, diffLevel = null) => {
+    if (!user) return;
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'users', user.uid, 'study_history'), {
+        type,
+        topicId: topicObj.id,
+        topicName: topicObj.title_jp,
+        subUnitId: subUnitObj ? subUnitObj.id : null,
+        subUnitName: subUnitObj ? subUnitObj.title_jp : null,
+        difficulty: diffLevel,
+        data,
+        createdAt: serverTimestamp()
+      });
+    } catch (e) { console.error("Save error:", e); }
+  };
+
+  const deleteHistoryItem = async (id) => {
+    if (!user) return;
+    try {
+      await deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'study_history', id));
+    } catch (e) { console.error("Delete error:", e); }
+  };
+
+  // --- AI GENERATION ---
+  const generateTheory = useCallback(async (topic, subUnit = null) => {
+    setLoading(true); setError(null); setTheoryData(null);
+    const subUnitText = subUnit ? `(Tập trung vào phần: ${subUnit.title_jp})` : "";
+    
+    const promptText = `Bạn là chuyên gia Kaigo Fukushishi. Tạo 1 bài học lý thuyết NGẮN GỌN (300 từ) về môn: "${topic.title_jp}" ${subUnitText}.
+    Yêu cầu:
+    1. Giải thích bằng Tiếng Việt dễ hiểu, có ví dụ công việc Kaigo.
+    2. Cung cấp tiêu đề Nhật-Việt.
+    3. Trả về JSON có: title_jp, title_vi, content_html.
+    4. BẮT BUỘC bọc chữ Hán trong <ruby><rt>Furigana</rt></ruby>.`;
+
+    const payload = {
+      contents: [{ parts: [{ text: promptText }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            title_jp: { type: "STRING" },
+            title_vi: { type: "STRING" },
+            content_html: { type: "STRING" }
+          },
+          required: ["title_jp", "title_vi", "content_html"]
+        }
+      }
+    };
+
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+      const data = await fetchWithRetry(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) {
+        const parsed = JSON.parse(text);
+        setTheoryData(parsed);
+        saveToHistory('theory', topic, parsed, subUnit);
+      } else throw new Error("No response");
+    } catch (err) { setError("Không thể tải bài học. Vui lòng thử lại."); }
+    finally { setLoading(false); }
+  }, [user]);
+
+  const generateQuestion = useCallback(async (topic, subUnit = null, targetDifficulty = 'medium') => {
+    setLoading(true); setError(null); setQuestionData(null); setIsAnswered(false); setSelectedAnswer(null);
+    const subUnitText = subUnit ? `(Chủ đề: ${subUnit.title_jp})` : "";
+    const levelConfig = DIFFICULTY_LEVELS[targetDifficulty];
+
+    const promptText = `Tạo 1 câu hỏi trắc nghiệm Kaigo môn: "${topic.title_jp}" ${subUnitText}.
+    ${levelConfig.prompt}
+    Yêu cầu:
+    1. 1 câu hỏi, 4 đáp án (Tiếng Nhật).
+    2. Giải thích chi tiết bằng Tiếng Việt.
+    3. Trả về JSON: question_jp, options_jp (array), correct_index, explanation_vi.
+    4. BẮT BUỘC dùng thẻ <ruby> cho Furigana.`;
+
+    const payload = {
+      contents: [{ parts: [{ text: promptText }] }],
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            question_jp: { type: "STRING" },
+            options_jp: { type: "ARRAY", items: { type: "STRING" } },
+            correct_index: { type: "INTEGER" },
+            explanation_vi: { type: "STRING" }
+          },
+          required: ["question_jp", "options_jp", "correct_index", "explanation_vi"]
+        }
+      }
+    };
+
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+      const data = await fetchWithRetry(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text) {
+        const parsed = JSON.parse(text);
+        parsed.difficulty = targetDifficulty;
+        setQuestionData(parsed);
+        saveToHistory('practice', topic, parsed, subUnit, targetDifficulty);
+      } else throw new Error("No response");
+    } catch (err) { setError("Không thể tạo câu hỏi. Vui lòng thử lại."); }
+    finally { setLoading(false); }
+  }, [user]);
+
+  // --- HANDLERS ---
+  const handleSelectAnswer = (index) => {
+    if (isAnswered) return;
+    setSelectedAnswer(index);
+    setIsAnswered(true);
+    setStats(prev => ({ total: prev.total + 1, correct: prev.correct + (index === questionData.correct_index ? 1 : 0) }));
+  };
+
+  const handleNext = () => {
+    if (studyMode === 'theory') generateTheory(currentTopic, currentSubUnit);
+    else generateQuestion(currentTopic, currentSubUnit, difficulty);
+  };
+
+  const exportToTxt = () => {
+    let content = "KHO TÀI LIỆU KAIGO FUKUSHISHI\n" + "=".repeat(30) + "\n\n";
+    history.forEach((item, idx) => {
+      content += `[${idx+1}] Môn: ${item.topicName} (${item.type === 'theory' ? 'Lý thuyết' : 'Luyện đề'})\n`;
+      if (item.type === 'theory') {
+        content += `Tiêu đề: ${formatHtmlToText(item.data.title_jp)}\nNội dung:\n${formatHtmlToText(item.data.content_html)}\n`;
+      } else {
+        content += `Hỏi: ${formatHtmlToText(item.data.question_jp)}\n`;
+        item.data.options_jp.forEach((o, i) => content += ` ${i === item.data.correct_index ? '(*)':' '} ${i+1}. ${formatHtmlToText(o)}\n`);
+        content += `Giải thích: ${item.data.explanation_vi}\n`;
+      }
+      content += "-".repeat(20) + "\n\n";
+    });
+    const blob = new Blob([content], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = "Kaigo_Notes.txt"; a.click();
+  };
+
+  const filteredHistory = useMemo(() => {
+    if (!searchQuery) return history;
+    const q = searchQuery.toLowerCase();
+    return history.filter(item => 
+      item.topicName.toLowerCase().includes(q) || 
+      (item.data.title_vi && item.data.title_vi.toLowerCase().includes(q)) ||
+      (item.data.explanation_vi && item.data.explanation_vi.toLowerCase().includes(q))
+    );
+  }, [history, searchQuery]);
+
+  // --- NAVIGATION ---
+  const goHome = () => { setStudyMode(null); setCurrentTopic(null); setCurrentSubUnit(null); setQuestionData(null); setTheoryData(null); setStats({total:0, correct:0}); };
+
+  // --- UI RENDERING ---
+  
+  // Home View
+  if (!studyMode) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 font-sans">
+        <div className="max-w-4xl w-full">
+          <div className="text-center mb-12">
+            <div className="inline-flex items-center justify-center p-5 bg-blue-600 rounded-3xl mb-6 shadow-xl shadow-blue-200">
+              <BrainCircuit className="w-12 h-12 text-white" />
+            </div>
+            <h1 className="text-4xl font-extrabold text-slate-900 mb-2 tracking-tight">Kaigo Master AI</h1>
+            <p className="text-lg text-slate-500">Người trợ lý AI cá nhân cho kỳ thi Chứng chỉ Quốc gia Chăm sóc viên</p>
+          </div>
+          
+          <div className="grid sm:grid-cols-3 gap-6">
+            {[
+              { id: 'theory', title: 'Học Lý Thuyết', desc: 'Học sâu từng khái niệm chuyên môn.', icon: <BookText className="w-12 h-12 text-blue-500"/>, color: 'hover:border-blue-400' },
+              { id: 'practice', title: 'Luyện Đề', desc: 'Cấu hình độ khó để thử thách bản thân.', icon: <CheckCircle2 className="w-12 h-12 text-emerald-500"/>, color: 'hover:border-emerald-400' },
+              { id: 'archive', title: 'Kho Lưu Trữ', desc: `Xem lại ${history.length} nội dung đã học.`, icon: <Archive className="w-12 h-12 text-amber-500"/>, color: 'hover:border-amber-400', badge: history.length }
+            ].map(card => (
+              <button key={card.id} onClick={() => setStudyMode(card.id)} className={`relative group flex flex-col items-center p-8 bg-white border-2 border-slate-100 rounded-[2rem] shadow-sm hover:shadow-xl transition-all ${card.color}`}>
+                {card.badge > 0 && <span className="absolute top-4 right-4 bg-amber-500 text-white text-xs font-bold px-2.5 py-1 rounded-full">{card.badge}</span>}
+                <div className="mb-4 group-hover:scale-110 transition-transform">{card.icon}</div>
+                <h2 className="text-xl font-bold text-slate-800 mb-2">{card.title}</h2>
+                <p className="text-sm text-slate-400 text-center">{card.desc}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Archive View
+  if (studyMode === 'archive') {
+    return (
+      <div className={`min-h-screen bg-slate-50 flex flex-col ${!showFurigana ? 'hide-furigana' : ''}`}>
+        <style>{`.hide-furigana rt { display: none; } ruby { ruby-align: center; } rt { font-size: 0.6em; color: #94a3b8; }`}</style>
+        <header className="bg-white border-b sticky top-0 z-20 px-4 py-4">
+          <div className="max-w-4xl mx-auto flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <button onClick={goHome} className="p-2 hover:bg-slate-100 rounded-full"><ArrowLeft className="w-5 h-5"/></button>
+              <h1 className="font-bold text-lg hidden sm:block">Kho dữ liệu cá nhân</h1>
+            </div>
+            <div className="flex-1 max-w-sm relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <input 
+                type="text" 
+                placeholder="Tìm kiếm môn học, từ khóa..." 
+                className="w-full pl-10 pr-4 py-2 bg-slate-100 border-none rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+            <div className="flex gap-2">
+              <button onClick={() => setShowFurigana(!showFurigana)} className="p-2 bg-slate-100 rounded-lg"><Languages className="w-4 h-4"/></button>
+              <button onClick={exportToTxt} className="p-2 bg-slate-900 text-white rounded-lg"><Download className="w-4 h-4"/></button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 max-w-4xl w-full mx-auto p-4 space-y-6 pb-20">
+          {filteredHistory.length === 0 ? (
+            <div className="text-center py-20 bg-white rounded-3xl border-2 border-dashed border-slate-200">
+              <Archive className="w-16 h-16 mx-auto text-slate-300 mb-4" />
+              <p className="text-slate-500">Không tìm thấy kết quả nào trong lịch sử.</p>
+            </div>
+          ) : (
+            filteredHistory.map(item => (
+              <div key={item.id} className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 relative group overflow-hidden">
+                <div className="absolute top-0 left-0 w-1.5 h-full bg-blue-500"></div>
+                <div className="flex justify-between items-start mb-4">
+                  <div>
+                    <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full uppercase tracking-wider mb-2 inline-block">
+                      Môn {item.topicId}: {item.topicName}
+                    </span>
+                    <h2 className="text-xl font-bold text-slate-800" dangerouslySetInnerHTML={{ __html: item.type === 'theory' ? item.data.title_jp : item.data.question_jp }}></h2>
+                  </div>
+                  <button onClick={() => deleteHistoryItem(item.id)} className="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors opacity-0 group-hover:opacity-100">
+                    <Trash2 className="w-4 h-4"/>
+                  </button>
+                </div>
+
+                {item.type === 'theory' ? (
+                  <div className="text-slate-600 text-sm leading-relaxed" dangerouslySetInnerHTML={{ __html: item.data.content_html }}></div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {item.data.options_jp.map((opt, i) => (
+                        <div key={i} className={`p-3 rounded-xl border text-sm ${i === item.data.correct_index ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-medium' : 'bg-slate-50 border-slate-100 opacity-60'}`}>
+                          {formatHtmlToText(opt)}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-4 p-4 bg-slate-50 rounded-2xl text-xs text-slate-600 italic">
+                      <strong>Giải thích:</strong> {item.data.explanation_vi}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </main>
+      </div>
+    );
+  }
+
+  // Topic Selection View
+  if (!currentTopic) {
+    return (
+      <div className="min-h-screen bg-slate-50 p-4 md:p-8 flex flex-col items-center">
+        <div className="w-full max-w-5xl">
+          <header className="flex items-center gap-4 mb-8">
+            <button onClick={goHome} className="p-3 bg-white rounded-2xl shadow-sm hover:bg-slate-100"><ArrowLeft className="w-6 h-6 text-slate-700"/></button>
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900">{studyMode === 'theory' ? 'Chọn môn học Lý thuyết' : 'Chọn môn Luyện đề'}</h1>
+              <p className="text-slate-500 text-sm">Hệ thống phân chia theo 13 môn học chuẩn kỳ thi Quốc gia</p>
+            </div>
+          </header>
+          
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            {TOPICS.map(topic => (
+              <button key={topic.id} onClick={() => setCurrentTopic(topic)} className="flex flex-col items-start p-5 bg-white rounded-3xl border border-slate-200 hover:border-blue-400 hover:shadow-lg transition-all group">
+                <div className="group-hover:scale-110 transition-transform">{topic.icon}</div>
+                <span className="text-[10px] font-bold text-slate-400 mb-1">Môn {topic.id}</span>
+                <h3 className="font-bold text-slate-800 text-sm mb-1 leading-tight">{topic.title_jp}</h3>
+                <p className="text-[10px] text-slate-500 uppercase">{topic.title_vi}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // SubUnit Selection View
+  if (currentTopic && currentTopic.subUnits.length > 0 && !currentSubUnit) {
+    return (
+      <div className="min-h-screen bg-slate-50 p-4 md:p-8 flex flex-col items-center">
+        <div className="w-full max-w-4xl">
+          <header className="flex items-center gap-4 mb-8">
+            <button onClick={() => setCurrentTopic(null)} className="p-3 bg-white rounded-2xl shadow-sm hover:bg-slate-100"><ArrowLeft className="w-6 h-6 text-slate-700"/></button>
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">{currentTopic.icon} {currentTopic.title_jp}</h1>
+              <p className="text-slate-500 text-sm">Chọn bài học chi tiết để bắt đầu</p>
+            </div>
+          </header>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {currentTopic.subUnits.map(sub => (
+              <button key={sub.id} onClick={() => { setCurrentSubUnit(sub); studyMode === 'theory' ? generateTheory(currentTopic, sub) : generateQuestion(currentTopic, sub, difficulty); }} className="flex justify-between items-center p-6 bg-white rounded-3xl border border-slate-200 hover:border-blue-500 hover:shadow-md transition-all group text-left">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 block mb-1">BÀI {sub.id}</span>
+                  <h3 className="font-bold text-slate-800 text-base">{sub.title_jp}</h3>
+                  <p className="text-xs text-slate-500">{sub.title_vi}</p>
+                </div>
+                <ArrowRight className="w-5 h-5 text-slate-300 group-hover:text-blue-500 group-hover:translate-x-1 transition-all"/>
+              </button>
+            ))}
+            <button onClick={() => { const rand = currentTopic.subUnits[Math.floor(Math.random() * currentTopic.subUnits.length)]; setCurrentSubUnit(rand); studyMode === 'theory' ? generateTheory(currentTopic, rand) : generateQuestion(currentTopic, rand, difficulty); }} className="p-6 bg-blue-50 rounded-3xl border-2 border-dashed border-blue-200 text-blue-600 font-bold hover:bg-blue-100 transition-colors">
+              Học ngẫu nhiên bài bất kỳ
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Learning / Question View
+  return (
+    <div className={`min-h-screen bg-slate-50 flex flex-col ${!showFurigana ? 'hide-furigana' : ''}`}>
+      <style>{`.hide-furigana rt { display: none; } ruby { ruby-align: center; } rt { font-size: 0.6em; color: #64748b; } .ai-content p { margin-bottom: 1rem; }`}</style>
+      
+      <header className="bg-white border-b px-4 py-3 sticky top-0 z-30">
+        <div className="max-w-4xl mx-auto flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button onClick={() => { setCurrentSubUnit(null); setTheoryData(null); setQuestionData(null); }} className="p-2 hover:bg-slate-100 rounded-xl transition-colors"><ArrowLeft className="w-5 h-5 text-slate-500"/></button>
+            <div className="hidden sm:block">
+              <h2 className="font-bold text-sm text-slate-800 leading-tight">{currentTopic.title_jp}</h2>
+              <p className="text-[10px] text-slate-500">{currentSubUnit?.title_vi || currentTopic.title_vi}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setShowFurigana(!showFurigana)} className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition-all ${showFurigana ? 'bg-blue-50 border-blue-200 text-blue-600' : 'bg-white text-slate-400'}`}>あ/A</button>
+            {studyMode === 'practice' && <div className="bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-xl text-xs font-bold border border-emerald-100">{stats.correct}/{stats.total} Điểm</div>}
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-3xl w-full mx-auto p-4 py-8">
+        {studyMode === 'practice' && (
+          <div className="flex gap-1 mb-8 p-1 bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto no-scrollbar">
+            {Object.entries(DIFFICULTY_LEVELS).map(([key, cfg]) => (
+              <button key={key} onClick={() => { setDifficulty(key); generateQuestion(currentTopic, currentSubUnit, key); }} disabled={loading} className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${difficulty === key ? cfg.activeClass : 'text-slate-400 hover:bg-slate-50'}`}>
+                {cfg.icon} <span>{cfg.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-24 text-slate-400">
+            <Loader2 className="w-12 h-12 animate-spin text-blue-500 mb-6" />
+            <p className="font-bold text-slate-600">AI đang biên soạn nội dung...</p>
+            <p className="text-xs">Dữ liệu y khoa đang được kiểm chứng</p>
+          </div>
+        ) : error ? (
+          <div className="bg-red-50 border border-red-200 p-8 rounded-[2rem] text-center">
+            <p className="text-red-700 mb-6 font-medium">{error}</p>
+            <button onClick={handleNext} className="bg-red-600 text-white px-8 py-3 rounded-2xl font-bold shadow-lg hover:bg-red-700 transition-all flex items-center gap-2 mx-auto"><RefreshCw className="w-5 h-5"/> Thử lại ngay</button>
+          </div>
+        ) : (
+          <div className="animate-in fade-in slide-in-from-bottom-4 duration-700">
+            {/* THEORY MODE */}
+            {studyMode === 'theory' && theoryData && (
+              <div className="bg-white p-8 md:p-12 rounded-[2.5rem] shadow-sm border border-slate-200">
+                <div className="mb-10 text-center">
+                  <div className="inline-block bg-blue-100 text-blue-700 px-4 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-[0.2em] mb-4">Kiến thức nền tảng</div>
+                  <h1 className="text-3xl md:text-4xl font-extrabold text-slate-900 mb-2 leading-relaxed" dangerouslySetInnerHTML={{ __html: theoryData.title_jp }}></h1>
+                  <h2 className="text-xl text-slate-500 italic">{theoryData.title_vi}</h2>
+                </div>
+                <div className="ai-content text-slate-700 text-lg md:text-xl leading-loose" dangerouslySetInnerHTML={{ __html: theoryData.content_html }}></div>
+                <div className="mt-12 pt-8 border-t flex justify-end">
+                  <button onClick={handleNext} className="bg-blue-600 text-white px-8 py-4 rounded-2xl font-bold shadow-xl shadow-blue-100 hover:bg-blue-700 transition-all flex items-center gap-3">Học bài khác <ArrowRight className="w-5 h-5"/></button>
+                </div>
+              </div>
+            )}
+
+            {/* PRACTICE MODE */}
+            {studyMode === 'practice' && questionData && (
+              <div className="space-y-6">
+                <div className="bg-white p-8 md:p-10 rounded-[2.5rem] shadow-sm border border-slate-200 relative">
+                  <span className={`absolute top-0 right-10 -translate-y-1/2 px-4 py-1.5 rounded-full text-[10px] font-bold border shadow-sm flex items-center gap-2 ${DIFFICULTY_LEVELS[questionData.difficulty || 'medium'].badgeClass}`}>
+                    {DIFFICULTY_LEVELS[questionData.difficulty || 'medium'].icon} Mức: {DIFFICULTY_LEVELS[questionData.difficulty || 'medium'].label}
+                  </span>
+                  <div className="mb-8">
+                    <p className="text-xl md:text-2xl font-bold text-slate-800 leading-relaxed" dangerouslySetInnerHTML={{ __html: questionData.question_jp }}></p>
+                  </div>
+                  <div className="space-y-3">
+                    {questionData.options_jp.map((opt, i) => {
+                      let btnStyle = "w-full text-left p-5 rounded-2xl border-2 transition-all relative flex items-center ";
+                      if (!isAnswered) btnStyle += "border-slate-100 bg-slate-50 hover:border-blue-400 hover:bg-white";
+                      else {
+                        if (i === questionData.correct_index) btnStyle += "border-emerald-500 bg-emerald-50 text-emerald-900 font-bold";
+                        else if (i === selectedAnswer) btnStyle += "border-red-500 bg-red-50 text-red-900";
+                        else btnStyle += "border-slate-100 bg-white opacity-40 grayscale";
+                      }
+                      return (
+                        <button key={i} disabled={isAnswered} onClick={() => handleSelectAnswer(i)} className={btnStyle}>
+                          <span className="w-8 h-8 rounded-full bg-white border border-slate-200 text-xs font-bold flex items-center justify-center mr-4 shrink-0">{i+1}</span>
+                          <span className="leading-relaxed" dangerouslySetInnerHTML={{ __html: opt }}></span>
+                          {isAnswered && i === questionData.correct_index && <CheckCircle2 className="w-6 h-6 text-emerald-500 ml-auto"/>}
+                          {isAnswered && i === selectedAnswer && i !== questionData.correct_index && <XCircle className="w-6 h-6 text-red-500 ml-auto"/>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {isAnswered && (
+                  <div className="bg-slate-900 text-white p-8 rounded-[2.5rem] shadow-xl animate-in zoom-in-95 duration-500">
+                    <div className="flex items-center gap-3 mb-4">
+                      <div className={`p-2 rounded-xl ${selectedAnswer === questionData.correct_index ? 'bg-emerald-500' : 'bg-red-500'}`}>
+                        {selectedAnswer === questionData.correct_index ? <Award className="w-6 h-6"/> : <Brain className="w-6 h-6"/>}
+                      </div>
+                      <h3 className="text-xl font-bold">{selectedAnswer === questionData.correct_index ? 'Xuất sắc! Bạn đã chọn đúng.' : 'Chưa đúng, hãy cố gắng nhé!'}</h3>
+                    </div>
+                    <div className="bg-white/10 p-6 rounded-2xl mb-8">
+                      <h4 className="text-emerald-400 text-xs font-extrabold uppercase tracking-widest mb-2">Giải thích chuyên sâu</h4>
+                      <p className="text-slate-200 leading-loose whitespace-pre-wrap">{questionData.explanation_vi}</p>
+                    </div>
+                    <button onClick={handleNext} className="w-full bg-white text-slate-900 py-5 rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-blue-50 transition-all">Câu tiếp theo <ArrowRight className="w-5 h-5"/></button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
